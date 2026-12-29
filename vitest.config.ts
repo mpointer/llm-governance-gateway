@@ -1,8 +1,15 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Examples import the package by name, as an adopter's copy would. Resolve
+  // that to the source, so an example's test runs against the same classes
+  // the suite does (mirrors `paths` in tsconfig.examples.json).
+  resolve: {
+    alias: { "llm-governance-gateway": fileURLToPath(new URL("./src/index.ts", import.meta.url)) },
+  },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "examples/**/*.test.ts"],
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
