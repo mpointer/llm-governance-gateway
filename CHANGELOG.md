@@ -8,6 +8,45 @@ adopters implement, and in practice they have only ever gained capability throug
 *optional* parameters — but they are not yet under a formal semver freeze. 1.0.0
 is gated on a downstream integration proving the SPI holds, not on a date.
 
+## Unreleased
+
+Nothing in the published package changes: `examples/` is not shipped.
+
+### Added
+
+- **`examples/scout-adapter.ts`: a chat runtime's model seam on the gateway.**
+  The host adapter between Scout (the `pointer-ai` chat runtime, which declares
+  its pipeline structurally and never imports one) and a `Gateway`. The chat
+  turn runs on `streamText`, titles and summaries on `generateText`, the safety
+  classifiers on `runStructured`, and prompts are read from your `PromptStore`.
+  One chat turn is one governed run whose id is Scout's trace id, so a turn's
+  rows share a `runId` and one optional budget covers all of them. Every
+  refusal (`SpendCapError`, `RateLimitError`, `GuardrailError`,
+  `RunLimitError`, a run stopped inside the tool loop) is reported to Scout as
+  the reason it shows the user, and the stream never throws. It is useful
+  beyond Scout as a worked answer to "my app defines its own model interface;
+  how do I put the gateway behind it".
+- The example has tests (`examples/scout-adapter.test.ts`, 29), run by
+  `npm test` and typechecked by `npm run typecheck:examples`. `vitest` now
+  includes `examples/**/*.test.ts` and resolves `llm-governance-gateway` to
+  the source for them.
+
+### Found while wiring it
+
+Three things an adopter with a chat product will meet. None is fixed here.
+
+- **A per-user cap or rate limit also refuses that user's safety
+  classifiers.** A caller cannot exempt a call, and Scout's safety kernel
+  fails open on a refusal, so a user over their cap has no crisis classifier.
+  The example works around it with a second `Gateway` on the same usage store
+  with per-user limits off (`safetyGateway`), and a test pins the hazard.
+- **There is no public prompt read.** `loadPrompt` is private, so a caller
+  that assembles its own system prompt reads the `PromptStore` directly and
+  re-implements the fall back to a default.
+- **A caller cannot supply the trace id.** The example does not need one,
+  because `startRun({ id })` takes the caller's id and `runId` is the better
+  join, but a call made outside a run still cannot be given one.
+
 ## 0.22.0
 
 The slug names the model: a prompt row can pin the model its slug runs on.

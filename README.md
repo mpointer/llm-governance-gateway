@@ -587,6 +587,8 @@ for await (const delta of res.textStream) send(delta);
 const out = await res.result; // after the ledger row: text, toolCalls, toolResults, usage, degraded
 ```
 
+A complete host adapter for a chat runtime, including how refusals reach the user and how one turn becomes one governed run: [examples/scout-adapter.ts](./examples/scout-adapter.ts).
+
 **The failure contract is different from `streamStructured`'s.** Restarting text would repeat words the user already read, so:
 
 - Before the **point of no return** (the first text delta or the first executed tool call), a stall or retryable error fails over to the next link.
