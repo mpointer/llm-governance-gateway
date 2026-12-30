@@ -62,6 +62,33 @@ changes until you use them.**
   `examples/**/*.test.ts` and resolves `llm-governance-gateway` to the source
   for them.
 
+### Pricing
+
+- **Every built-in rate was re-checked against the vendor price pages on
+  2026-12-30.** The eight rates for models still on sale had not moved, and
+  each row's `asOf` is now 2026-12-30.
+- **Three rows are removed, because the vendor has shut the model down** and
+  no longer publishes a price to check against: `gemini-2.5-pro` and
+  `gemini-2.5-flash` (shut down 2026-12-01) and `gpt-4.1-nano` (shut down
+  2026-10-23). A call that still names one is costed at the fallback rate
+  ($3 / $15 per million tokens unless you set `fallbackPricing`), and
+  `describePolicy()` reports the model as unpriced. Register your own rate
+  with `providers.pricing` if you need a different figure.
+
+### Known issue: three built-in tier defaults name retired or retiring models
+
+Not changed in this release, because a tier change moves every adopter who
+relies on the built-in tiers and the replacements are a choice to make
+deliberately. Set `ProviderConfig.tiers` if you use these:
+
+- **`google` power tier, `gemini-2.5-pro`.** Shut down 2026-12-01. Google
+  routes the id to a different model, so calls still succeed but do not run
+  on the model named, and the id is now unpriced (see above).
+- **`openai` power and fast tiers, `gpt-4.1` and `gpt-4.1-mini`.** OpenAI
+  lists both as deprecated with a shutdown date of 2027-01-14. After that
+  date a call on either tier fails and falls over to the next link in the
+  chain, if there is one.
+
 ## 0.22.0
 
 The slug names the model: a prompt row can pin the model its slug runs on.

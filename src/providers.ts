@@ -59,7 +59,7 @@ const ENV_KEYS: Record<ProviderId, string> = {
 /**
  * Model-id scheme (LocalNewsBuddy convention): a bare id is Anthropic;
  * other providers use a scheme prefix — "openai:gpt-4.1",
- * "google:gemini-2.5-pro", "openrouter:meta-llama/llama-3.3-70b",
+ * "google:gemini-3.1-flash-lite", "openrouter:meta-llama/llama-3.3-70b",
  * "venice:mistral-31-24b".
  */
 export function parseModelId(id: string): { provider: ProviderId; model: string } {
@@ -80,16 +80,29 @@ const BUILTIN_TIERS: Partial<Record<ProviderId, { fast: string; power: string }>
   // gemini-2.0-flash retired by Google 2026-07 (API returns "no longer
   // available"); 3.1-flash-lite is Google's recommended replacement,
   // verified live 2026-07.
+  // KNOWN STALE, checked 2026-12-30, and left as they are until replacements
+  // are chosen (a tier change moves every adopter on the built-in tiers):
+  //   google power  gemini-2.5-pro was shut down 2026-12-01. Google routes the
+  //                 id to another model, so calls succeed but are not the
+  //                 model named, and the id has no price row.
+  //   openai both   gpt-4.1 and gpt-4.1-mini shut down 2027-01-14.
+  // Override with ProviderConfig.tiers.
   google: { fast: "gemini-3.1-flash-lite", power: "gemini-2.5-pro" },
   openai: { fast: "gpt-4.1-mini", power: "gpt-4.1" },
 };
 
 // Cents per 1K tokens. Extend/override via ProviderConfig.pricing.
 //
-// Sources, checked 2026-10-28: platform.claude.com/docs/en/about-claude/pricing,
-// ai.google.dev/gemini-api/docs/pricing (paid tier, standard context),
-// developers.openai.com/api/docs/pricing (standard tier). $/MTok × 0.1 =
-// cents per 1K.
+// Sources, checked 2026-12-30: platform.claude.com/docs/en/about-claude/pricing,
+// aistudio.google.com/docs/pricing (where ai.google.dev/gemini-api/docs/pricing
+// now redirects; paid tier, standard), developers.openai.com/api/docs/pricing
+// (standard tier). $/MTok × 0.1 = cents per 1K.
+//
+// A model its vendor has shut down has no row: there is no published price
+// left to check it against. Removed on 2026-12-30: gemini-2.5-pro and
+// gemini-2.5-flash (shut down 2026-12-01; Google now routes those ids to
+// other models) and gpt-4.1-nano (shut down 2026-10-23). A call that still
+// names one is costed at the fallback rate and `describePolicy()` says so.
 //
 // Every row carries `asOf`, the date the rate was last checked against the
 // vendor's price page. The monthly pricing-staleness workflow fails once the
@@ -100,20 +113,17 @@ const BUILTIN_TIERS: Partial<Record<ProviderId, { fast: string; power: string }>
 // Exported for that script and for the test that pins the invariant; it is
 // not part of the package's public API (not re-exported from index.ts).
 export const BUILTIN_PRICING: Record<string, ModelPricing> = {
-  "claude-sonnet-4-6": { in: 0.3, out: 1.5, asOf: "2026-10-28" },
-  "claude-opus-4-8": { in: 0.5, out: 2.5, asOf: "2026-10-28" },
-  "claude-haiku-4-5-20251001": { in: 0.1, out: 0.5, asOf: "2026-10-28" },
-  // Prompts up to 200k tokens; the >200k tier ($2.50/$15) is not modelled.
-  "gemini-2.5-pro": { in: 0.125, out: 1.0, asOf: "2026-10-28" },
-  "gemini-2.5-flash": { in: 0.03, out: 0.25, asOf: "2026-10-28" },
-  // Paid-tier ceiling, ai.google.dev pricing.
-  "gemini-3.1-flash-lite": { in: 0.025, out: 0.15, asOf: "2026-10-28" },
-  "gpt-4.1": { in: 0.2, out: 0.8, asOf: "2026-10-28" },
-  "gpt-4.1-mini": { in: 0.04, out: 0.16, asOf: "2026-10-28" },
-  "gpt-4.1-nano": { in: 0.01, out: 0.04, asOf: "2026-10-28" },
+  "claude-sonnet-4-6": { in: 0.3, out: 1.5, asOf: "2026-12-30" },
+  "claude-opus-4-8": { in: 0.5, out: 2.5, asOf: "2026-12-30" },
+  "claude-haiku-4-5-20251001": { in: 0.1, out: 0.5, asOf: "2026-12-30" },
+  // Paid-tier ceiling. Google lists a shutdown date of 2027-05-07.
+  "gemini-3.1-flash-lite": { in: 0.025, out: 0.15, asOf: "2026-12-30" },
+  // OpenAI lists both as deprecated, shutting down 2027-01-14.
+  "gpt-4.1": { in: 0.2, out: 0.8, asOf: "2026-12-30" },
+  "gpt-4.1-mini": { in: 0.04, out: 0.16, asOf: "2026-12-30" },
   // Embeddings (no output tokens).
-  "text-embedding-3-small": { in: 0.002, out: 0, asOf: "2026-10-28" },
-  "text-embedding-3-large": { in: 0.013, out: 0, asOf: "2026-10-28" },
+  "text-embedding-3-small": { in: 0.002, out: 0, asOf: "2026-12-30" },
+  "text-embedding-3-large": { in: 0.013, out: 0, asOf: "2026-12-30" },
 };
 
 /** Days after which the built-in table counts as stale. One quarter. */

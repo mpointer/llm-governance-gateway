@@ -272,7 +272,7 @@ tasks: {
     summarize: "claude-haiku-4-5-20251001",
     // The array form IS a primary/fallback/backup2 role chain. Positions are
     // the roles; the gateway needs no separate role vocabulary.
-    enrich: ["claude-sonnet-4-6", "openai:gpt-4.1", "google:gemini-2.5-pro"],
+    enrich: ["claude-sonnet-4-6", "openai:gpt-4.1", "google:gemini-3.1-flash-lite"],
   },
 }
 ```
