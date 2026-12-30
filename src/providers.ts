@@ -77,18 +77,20 @@ export function parseModelId(id: string): { provider: ProviderId; model: string 
 // ProviderConfig.tiers as models evolve. Aggregators have no built-in tiers.
 const BUILTIN_TIERS: Partial<Record<ProviderId, { fast: string; power: string }>> = {
   anthropic: { fast: "claude-haiku-4-5-20251001", power: "claude-sonnet-4-6" },
-  // gemini-2.0-flash retired by Google 2026-07 (API returns "no longer
-  // available"); 3.1-flash-lite is Google's recommended replacement,
-  // verified live 2026-07.
-  // KNOWN STALE, checked 2026-12-30, and left as they are until replacements
-  // are chosen (a tier change moves every adopter on the built-in tiers):
-  //   google power  gemini-2.5-pro was shut down 2026-12-01. Google routes the
-  //                 id to another model, so calls succeed but are not the
-  //                 model named, and the id has no price row.
-  //   openai both   gpt-4.1 and gpt-4.1-mini shut down 2027-01-14.
-  // Override with ProviderConfig.tiers.
-  google: { fast: "gemini-3.1-flash-lite", power: "gemini-2.5-pro" },
-  openai: { fast: "gpt-4.1-mini", power: "gpt-4.1" },
+  // Checked against the vendors' model and deprecation pages on 2026-12-30.
+  //   google fast   gemini-3.1-flash-lite. Google lists a shutdown date of
+  //                 2027-05-07 and names gemini-3.5-flash-lite as its
+  //                 replacement; revisit at the next pricing check.
+  //   google power  gemini-3.8-flash, labelled Stable. It is the model Google
+  //                 routes the retired gemini-2.5-pro to, which was the
+  //                 previous default here.
+  //   openai fast   gpt-6-luna, the replacement OpenAI names for gpt-4.1-mini.
+  //   openai power  gpt-6.2-sol. OpenAI names gpt-6-luna for gpt-4.1 as well;
+  //                 that would make both tiers the same model.
+  // gpt-4.1 and gpt-4.1-mini, the previous OpenAI defaults, shut down
+  // 2027-01-14.
+  google: { fast: "gemini-3.1-flash-lite", power: "gemini-3.8-flash" },
+  openai: { fast: "gpt-6-luna", power: "gpt-6.2-sol" },
 };
 
 // Cents per 1K tokens. Extend/override via ProviderConfig.pricing.
@@ -118,6 +120,13 @@ export const BUILTIN_PRICING: Record<string, ModelPricing> = {
   "claude-haiku-4-5-20251001": { in: 0.1, out: 0.5, asOf: "2026-12-30" },
   // Paid-tier ceiling. Google lists a shutdown date of 2027-05-07.
   "gemini-3.1-flash-lite": { in: 0.025, out: 0.15, asOf: "2026-12-30" },
+  // The rate from 2027-01-01 ($1.50 / $7.50). Until then Google charges half
+  // ($0.75 / $3.75), so this over-counts for the last days of 2026.
+  "gemini-3.8-flash": { in: 0.15, out: 0.75, asOf: "2026-12-30" },
+  // Requests up to 272K input tokens. Above that OpenAI charges 2x input and
+  // 1.5x output for the whole request, which this table does not model.
+  "gpt-6.2-sol": { in: 0.2, out: 1.0, asOf: "2026-12-30" },
+  "gpt-6-luna": { in: 0.01, out: 0.05, asOf: "2026-12-30" },
   // OpenAI lists both as deprecated, shutting down 2027-01-14.
   "gpt-4.1": { in: 0.2, out: 0.8, asOf: "2026-12-30" },
   "gpt-4.1-mini": { in: 0.04, out: 0.16, asOf: "2026-12-30" },
