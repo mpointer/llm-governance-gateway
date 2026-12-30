@@ -351,6 +351,19 @@ Tasks that only have a code default still follow the pin.
 Flip `mode` to `"enforce"` (or drop it; enforce is the default) once the
 observed breach rate is what you expect.
 
+Before you do, list the calls a per-user limit must never refuse. A safety
+classifier that reads a user's message has to run for the user who is over
+their cap, and a caller that treats the classifier as best-effort will swallow
+the refusal:
+
+```ts
+userLimits: { exemptSlugs: ["crisis-classifier"] }
+```
+
+Those slugs skip the rate limiter and the per-user cap. The app-wide breaker
+and the org cap still apply to them. See the README, "Calls a per-user limit
+must never refuse".
+
 If you kept a pre-flight check through §4.1, this phase has a constraint the
 greenfield path does not:
 

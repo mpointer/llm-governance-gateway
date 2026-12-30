@@ -244,6 +244,32 @@ interface PromptConfig {
   fallbackModels?: string[];
 }
 
+/** What `Gateway.getPrompt` returns: the prompt a call to the slug is given. */
+export interface ResolvedPrompt {
+  /** The template, with its `{{placeholders}}` unrendered. */
+  body: string;
+  temperature?: number;
+  /** The slug's model fields, as stored or defaulted. */
+  modelHint?: string;
+  providerOverride?: string;
+  tierModels?: SlugTierModels;
+  fallbackModels?: string[];
+}
+
+/** Longest caller-supplied trace id accepted. */
+const MAX_TRACE_ID_LENGTH = 200;
+
+/** The call's trace id: the caller's when given and usable, else a new UUID. */
+function callTraceId(given: string | undefined): string {
+  if (given === undefined) return randomUUID();
+  if (typeof given !== "string" || given.trim() === "" || given.length > MAX_TRACE_ID_LENGTH) {
+    throw new Error(
+      `traceId must be a non-empty string of at most ${MAX_TRACE_ID_LENGTH} characters.`,
+    );
+  }
+  return given;
+}
+
 /** A chain link that remembers which resolution layer put it there. */
 type RoutedLink = ChainLink & { routedBy: RoutedBy };
 
@@ -266,6 +292,7 @@ interface FrontDoorOptions<I> {
   temperature?: number;
   system?: string;
   run?: GovernedRun;
+  traceId?: string;
 }
 
 /** Where a call sits in a governed run. undefined = the call carries no run. */
@@ -316,6 +343,13 @@ interface FrontDoor<V> {
 }
 
 export interface RunStructuredOptions<I, O> {
+  /**
+   * Your own id for this call, in place of a generated one: written to every
+   * usage row the call produces and returned as `traceId`. Use it to join the
+   * ledger to a request id you already have. Not checked for uniqueness. To
+   * group several calls, use a run (`startRun({ id })`) instead.
+   */
+  traceId?: string;
   /**
    * The governed run this call belongs to (`gateway.startRun()`). The call
    * becomes one step of the run: every usage row it writes carries the run's
@@ -470,6 +504,13 @@ export const DEFAULT_DEGRADED_NOTICE =
   "Sorry, I lost my connection partway through that answer. Please try again.";
 
 export interface StreamTextOptions {
+  /**
+   * Your own id for this call, in place of a generated one: written to every
+   * usage row the call produces and returned as `traceId`. Use it to join the
+   * ledger to a request id you already have. Not checked for uniqueness. To
+   * group several calls, use a run (`startRun({ id })`) instead.
+   */
+  traceId?: string;
   /**
    * The governed run this call belongs to (`gateway.startRun()`). The call
    * becomes one step of the run: every usage row it writes carries the run's
@@ -629,6 +670,13 @@ async function* singleEmission<T>(value: T): AsyncGenerator<T> {
 }
 
 export interface RunTextOptions<I> {
+  /**
+   * Your own id for this call, in place of a generated one: written to every
+   * usage row the call produces and returned as `traceId`. Use it to join the
+   * ledger to a request id you already have. Not checked for uniqueness. To
+   * group several calls, use a run (`startRun({ id })`) instead.
+   */
+  traceId?: string;
   /**
    * The governed run this call belongs to (`gateway.startRun()`). The call
    * becomes one step of the run: every usage row it writes carries the run's
@@ -823,6 +871,7 @@ export class Gateway {
   private readonly obsWarned = new Set<string>();
   private readonly slugPinWins: boolean;
   private readonly zdrSlugs: ReadonlySet<string>;
+  private readonly userLimitExemptSlugs: ReadonlySet<string>;
   private readonly badModelHintWarned = new Set<string>();
 
   constructor(cfg: GatewayConfig) {
@@ -853,6 +902,7 @@ export class Gateway {
     this.obs = cfg.observability;
     this.slugPinWins = cfg.slugPinWins === true;
     this.zdrSlugs = new Set(cfg.zdr?.slugs ?? []);
+    this.userLimitExemptSlugs = new Set(cfg.userLimits?.exemptSlugs ?? []);
   }
 
   /** Fire an observability hook without letting it break the request path:
@@ -1050,7 +1100,7 @@ export class Gateway {
   // ===========================================================================
 
   async embed(texts: string[], opts: EmbedOptions = {}): Promise<EmbedResult> {
-    const traceId = randomUUID();
+    const traceId = callTraceId(opts.traceId);
     const orgId = this.org(opts);
     if (texts.length === 0) {
       return {
@@ -2495,10 +2545,14 @@ export class Gateway {
     const discount = cfg.discount ?? 0.5;
     const allowance = cfg.outputAllowanceTokens ?? 1024;
 
-    // Rate limit (one submit = one governed action).
-    const identifier = opts.userId ?? "anon";
-    const rl = await this.rateLimiter.limit(identifier);
-    if (!rl.success) throw new RateLimitError(rl.limit, rl.remaining);
+    // Rate limit (one submit = one governed action). Per-identity limits do
+    // not apply to a slug the config exempts.
+    const exempt = this.userLimitExemptSlugs.has(opts.slug);
+    if (!exempt) {
+      const identifier = opts.userId ?? "anon";
+      const rl = await this.rateLimiter.limit(identifier);
+      if (!rl.success) throw new RateLimitError(rl.limit, rl.remaining);
+    }
 
     // A slug locked in code is ZDR-required on the batch path too.
     const requireZdr = opts.requireZdr === true || this.zdrSlugs.has(opts.slug);
@@ -2637,7 +2691,13 @@ export class Gateway {
         `Batch estimate ${estimateCents.toFixed(2)}¢ exceeds maxCostCents ${opts.maxCostCents}¢ (${misses.length} items). Split the batch or raise the ceiling.`,
       );
     }
-    await this.checkSpendCap(opts.userId, opts.route ?? `batch:${opts.slug}`, estimateCents, orgId);
+    await this.checkSpendCap(
+      opts.userId,
+      opts.route ?? `batch:${opts.slug}`,
+      estimateCents,
+      orgId,
+      exempt,
+    );
 
     const requests = misses.map((m) => ({
       customId: m.id,
@@ -3130,6 +3190,12 @@ export class Gateway {
       caps.globalDailyCents === 0 ? "global" : null,
     ].filter(Boolean);
     if (off.length > 0) findings.push(`These daily spend limits are off: ${off.join(", ")}.`);
+    if (this.userLimitExemptSlugs.size > 0) {
+      findings.push(
+        `These slugs are exempt from the per-user limits and the rate limiter: ` +
+          `${[...this.userLimitExemptSlugs].sort().join(", ")}.`,
+      );
+    }
     if (this.guardrails?.failOpen) {
       findings.push("Guardrail hooks fail open: a hook that throws lets the call through.");
     }
@@ -3235,6 +3301,7 @@ export class Gateway {
         slugPinWins: this.slugPinWins,
       },
       zdrLockedSlugs: [...this.zdrSlugs].sort(),
+      userLimitExemptSlugs: [...this.userLimitExemptSlugs].sort(),
       tasks,
       ...(toolsGoverned
         ? {
@@ -3295,6 +3362,11 @@ export class Gateway {
     projectedCents = 0,
     /** Tenant scope. undefined = unscoped, i.e. today's behavior exactly. */
     orgId?: string | null,
+    /**
+     * The call's slug is in `userLimits.exemptSlugs`: the breaker and the org
+     * cap above still apply, the per-identity cap does not.
+     */
+    skipIdentityCap = false,
   ) {
     const todayUtc = new Date();
     todayUtc.setUTCHours(0, 0, 0, 0);
@@ -3358,6 +3430,8 @@ export class Gateway {
       }
     }
 
+    if (skipIdentityCap) return;
+
     let capCents: number;
     if (userId) {
       capCents =
@@ -3415,7 +3489,32 @@ export class Gateway {
     return await this.loadPrompt(opts.slug, orgId);
   }
 
+  /**
+   * The prompt a call to `slug` would be given: the stored row when there is
+   * one (the admin's edit wins), otherwise the code default, by the same
+   * rules the governed calls use. For a caller that assembles its own system
+   * prompt (`streamText`, `generateText`) and so has no call that loads it.
+   *
+   * Returns undefined when the slug has no row and no code default. Throws
+   * when the store is unreachable and there is no code default to fall back
+   * to. Like any first read of a slug with a code default and no row, it
+   * seeds the row.
+   */
+  async getPrompt(
+    slug: string,
+    opts: { orgId?: string } = {},
+  ): Promise<ResolvedPrompt | undefined> {
+    return await this.findPrompt(slug, this.org(opts));
+  }
+
   private async loadPrompt(slug: string, orgId?: string | null): Promise<PromptConfig> {
+    const found = await this.findPrompt(slug, orgId);
+    if (!found) throw new Error(`prompt "${slug}" not found in store or promptDefaults.`);
+    return found;
+  }
+
+  /** `loadPrompt`, but undefined when the slug is unknown to store and code. */
+  private async findPrompt(slug: string, orgId?: string | null): Promise<PromptConfig | undefined> {
     const def = this.promptDefaults.find((d) => d.slug === slug);
 
     let row: StoredPrompt | undefined;
@@ -3431,9 +3530,7 @@ export class Gateway {
     }
 
     if (!row) {
-      if (!def) {
-        throw new Error(`prompt "${slug}" not found in store or promptDefaults.`);
-      }
+      if (!def) return undefined;
       await this.prompts
         .seedPrompt?.(def, orgId)
         ?.catch((err: unknown) =>
@@ -3647,9 +3744,11 @@ export class Gateway {
     opts: FrontDoorOptions<I>,
     validate: (raw: unknown) => V,
   ): Promise<FrontDoor<V>> {
-    const traceId = randomUUID();
+    const traceId = callTraceId(opts.traceId);
     const orgId = this.org(opts);
     const identifier = opts.userId ?? (opts.anonKey ? `anon:${opts.anonKey}` : "anon");
+    // Per-identity limits do not apply to a slug the config exempts.
+    const exempt = this.userLimitExemptSlugs.has(opts.slug);
     const requireZdr =
       opts.requireZdr === true ||
       (opts.task !== undefined && (this.tasks?.requiresZdr(opts.task) ?? false)) ||
@@ -3657,11 +3756,13 @@ export class Gateway {
       this.zdrSlugs.has(opts.slug);
 
     // 1. Rate limit
-    const rl = await this.rateLimiter.limit(identifier);
-    if (!rl.success) throw new RateLimitError(rl.limit, rl.remaining);
+    if (!exempt) {
+      const rl = await this.rateLimiter.limit(identifier);
+      if (!rl.success) throw new RateLimitError(rl.limit, rl.remaining);
+    }
 
     // 2. Spend cap
-    await this.checkSpendCap(opts.userId, opts.route, 0, orgId);
+    await this.checkSpendCap(opts.userId, opts.route, 0, orgId, exempt);
 
     // 2b. Run limits: the run's budget and step ceiling, then this call
     // becomes the run's next step.

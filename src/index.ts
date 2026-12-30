@@ -16,6 +16,7 @@ export {
   type StreamFailover,
   type PromptTestOptions,
   type PromptTestResult,
+  type ResolvedPrompt,
 } from "./gateway.js";
 export {
   RateLimitError,

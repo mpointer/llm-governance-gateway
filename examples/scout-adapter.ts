@@ -9,7 +9,7 @@
 //   chat turn (stream, tools)      streamText         same failure contract
 //   title, summary                 generateText       caller-built system + one message
 //   safety classifiers             runStructured      schema in, parsed object out
-//   getPrompt                      your PromptStore   the gateway has no public prompt read
+//   getPrompt                      getPrompt          the row an admin edits, else Scout's default
 //
 // One Scout turn is one governed run. Scout mints a trace id per turn and
 // puts it on every call the turn makes (the chat, the title, the classifiers);
@@ -19,24 +19,29 @@
 // Routing: no `resolveModel`. Scout passes no model handle and the gateway
 // routes by slug, which is what `GatewayConfig.slugPinWins` is for.
 //
+// SAFETY CALLS MUST NOT SHARE THE USER'S LIMITS. A user who is over their
+// daily cap or rate limit would otherwise have their crisis classifier refused
+// along with their chat, and Scout's safety kernel fails open: it swallows the
+// refusal and no alert fires. List the kernel's slugs in the gateway's config:
+//
+//   new Gateway({ ..., userLimits: { exemptSlugs: Object.values(CONTENT_SAFETY_SLUGS) } })
+//
+// Their calls still land in the ledger under the user; they are just never
+// refused for that user's spend or rate. The adapter cannot set this for you,
+// so it warns the first time a safety call is refused by a per-user limit.
+// The app-wide breaker, the org cap and the turn's budget still apply to
+// them. The safety calls are a turn's first calls, so the turn's budget
+// cannot run out before they start.
+//
 // Sizing note: a turn makes up to five governed calls (crisis classifier,
 // feedback intent, topic gate, title, chat). The rate limiter counts calls,
-// not turns.
-//
-// SAFETY CALLS MUST NOT SHARE THE USER'S LIMITS. On one gateway, a user who is
-// over their daily cap or rate limit has their crisis classifier refused along
-// with their chat, and Scout's safety kernel fails open: it swallows the
-// refusal and no alert fires. The gateway has no per-call exemption, so pass
-// `safetyGateway`: a second Gateway on the same usage store whose per-user cap
-// and rate limit are off. Its calls land in the same ledger under the same
-// user; they are just never refused for that user's spend.
+// not turns, and does not count the exempt ones.
 
 import type { StopCondition, ToolSet } from "ai";
 import {
   type Gateway,
   type GovernedRun,
   GuardrailError,
-  type PromptStore,
   RateLimitError,
   RunLimitError,
   SpendCapError,
@@ -58,14 +63,6 @@ import type {
 
 export interface ScoutSeamOptions {
   gateway: Gateway;
-  /** The same store the gateway was constructed with. */
-  prompts: PromptStore;
-  /**
-   * The gateway the safety kernel's classifiers run on. Give it the same
-   * `usage` store and no per-user cap or rate limit (see the note above).
-   * Default: `gateway`, which is only right when that has no per-user limits.
-   */
-  safetyGateway?: Gateway;
   /** Ledger `app` tag for every Scout call. */
   app?: string;
   /**
@@ -108,7 +105,7 @@ export function createScoutSeam(opts: ScoutSeamOptions): {
   structuredModel: StructuredModel;
   promptStore: SafetyPromptStore;
 } {
-  const { gateway, prompts } = opts;
+  const { gateway } = opts;
 
   // traceId -> the turn's run. A Map iterates in insertion order, so the
   // oldest turns are first and the sweep stops at the first live one.
@@ -143,20 +140,21 @@ export function createScoutSeam(opts: ScoutSeamOptions): {
     defaultContent: string,
     language?: string,
   ): Promise<ResolvedPrompt> {
-    // Scout's getPrompt carries no org, so this reads the unscoped row. A
-    // store outage falls back to Scout's default: a chat should not fail
-    // because the prompt library is down.
+    // Scout's getPrompt carries no org, so this reads the unscoped row (or
+    // the gateway's own org, when it was built for one). A store outage falls
+    // back to Scout's default: a chat should not fail because the prompt
+    // library is down.
     try {
       const localized =
         language && opts.localizedSlug
-          ? await prompts.getPrompt(opts.localizedSlug(slug, language))
+          ? await gateway.getPrompt(opts.localizedSlug(slug, language))
           : undefined;
-      const row = localized ?? (await prompts.getPrompt(slug));
-      if (row) {
+      const found = localized ?? (await gateway.getPrompt(slug));
+      if (found) {
         return {
-          content: row.body,
-          modelOverride: row.modelHint ?? null,
-          temperature: row.temperature ?? null,
+          content: found.body,
+          modelOverride: found.modelHint ?? null,
+          temperature: found.temperature ?? null,
         };
       }
     } catch (err) {
@@ -266,26 +264,46 @@ export function createScoutSeam(opts: ScoutSeamOptions): {
     },
   };
 
+  // Safety slugs already warned about, so a misconfiguration is reported once
+  // per slug and not on every message.
+  const warnedSlugs = new Set<string>();
+  function warnIfUserLimit(slug: string, err: unknown): void {
+    const userLimit =
+      err instanceof RateLimitError || (err instanceof SpendCapError && err.scope === "user");
+    if (!userLimit || warnedSlugs.has(slug)) return;
+    warnedSlugs.add(slug);
+    console.warn(
+      `[scout-adapter] the safety call "${slug}" was refused by a per-user limit, so this ` +
+        `user's message went unchecked. Add "${slug}" to GatewayConfig.userLimits.exemptSlugs.`,
+    );
+  }
+
   const structuredModel: StructuredModel = {
     async generateObject(args, call?: ModelCallContext) {
-      const res = await (opts.safetyGateway ?? gateway).runStructured({
-        slug: call?.slug ?? "scout-safety",
-        // The two `never` casts: an app can end up with two installed copies
-        // of zod (Scout's and the gateway's), and the compiler gives up
-        // comparing their schema types. At runtime either copy's schema
-        // works, and the gateway returns what the schema parsed.
-        schema: args.schema as never,
-        // The message is the whole prompt. It goes in as a variable, so
-        // braces in a user's text are never read as a template.
-        promptBody: "{{message}}",
-        input: args.prompt,
-        variables: (message) => ({ message }),
-        system: args.system,
-        tier: "fast",
-        // A classifier's input is a user's raw message. Do not cache it.
-        cache: false,
-        ...who(call ?? {}),
-      });
+      const slug = call?.slug ?? "scout-safety";
+      const res = await gateway
+        .runStructured({
+          slug,
+          // The two `never` casts: an app can end up with two installed copies
+          // of zod (Scout's and the gateway's), and the compiler gives up
+          // comparing their schema types. At runtime either copy's schema
+          // works, and the gateway returns what the schema parsed.
+          schema: args.schema as never,
+          // The message is the whole prompt. It goes in as a variable, so
+          // braces in a user's text are never read as a template.
+          promptBody: "{{message}}",
+          input: args.prompt,
+          variables: (message) => ({ message }),
+          system: args.system,
+          tier: "fast",
+          // A classifier's input is a user's raw message. Do not cache it.
+          cache: false,
+          ...who(call ?? {}),
+        })
+        .catch((err: unknown) => {
+          warnIfUserLimit(slug, err);
+          throw err;
+        });
       return res.object as never;
     },
   };
