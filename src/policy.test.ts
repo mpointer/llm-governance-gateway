@@ -12,7 +12,7 @@ import type { GatewayConfig, RateLimiter, UsageStore } from "./types.js";
 
 const API_KEY = "sk-ant-SECRET-never-printed";
 const ENDPOINT_URL = "https://llm.internal.example.com/v1";
-// The built-in rates are dated 2026-10-28; a month later none is stale.
+// The built-in rates are dated 2026-12-30, after this date, so none is stale.
 const NOW = new Date("2026-11-26T00:00:00Z");
 
 /** A store and a limiter that are not the in-memory defaults. */
@@ -102,7 +102,7 @@ describe("describePolicy", () => {
             kind: "provider",
             zdr: true,
             priced: true,
-            pricingAsOf: "2026-10-28",
+            pricingAsOf: "2026-12-30",
             pricingStale: false,
           },
           {
@@ -111,7 +111,7 @@ describe("describePolicy", () => {
             kind: "provider",
             zdr: false,
             priced: true,
-            pricingAsOf: "2026-10-28",
+            pricingAsOf: "2026-12-30",
             pricingStale: false,
           },
         ],
@@ -277,7 +277,7 @@ describe("describePolicy: findings", () => {
       later,
     );
     expect(found).toEqual([
-      "Pricing for anthropic:claude-sonnet-4-6 is dated 2026-10-28, more than 90 days old.",
+      "Pricing for anthropic:claude-sonnet-4-6 is dated 2026-12-30, more than 90 days old.",
     ]);
   });
 });
@@ -299,8 +299,8 @@ describe("renderPolicyMarkdown", () => {
     expect(md).toContain("| Each signed-in user | $3.00 | yes |");
     expect(md).toContain("Mode: **observe**. A breach is recorded and the call goes ahead.");
     expect(md).toContain(
-      "| `review` (Contract review) | yes | `anthropic:claude-sonnet-4-6` (ZDR; priced 2026-10-28)" +
-        "<br>`openai:gpt-4.1` (not ZDR; priced 2026-10-28) | code default |",
+      "| `review` (Contract review) | yes | `anthropic:claude-sonnet-4-6` (ZDR; priced 2026-12-30)" +
+        "<br>`openai:gpt-4.1` (not ZDR; priced 2026-12-30) | code default |",
     );
     expect(md).toContain("| `search` | 0.5¢ | 20 | no limit |");
     expect(md).toContain("encrypted before storage");

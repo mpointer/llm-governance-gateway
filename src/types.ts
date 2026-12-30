@@ -515,7 +515,7 @@ export interface TaskOverrideStore {
  * The array form IS the role chain FMA and CareerPointers already model as
  * primary/fallback/backup2 — the roles are positions, so the gateway needs no
  * separate role vocabulary to express them:
- *   ["claude-sonnet-4-6", "openai:gpt-4.1", "google:gemini-2.5-pro"]
+ *   ["claude-sonnet-4-6", "openai:gpt-4.1", "google:gemini-3.1-flash-lite"]
  *      primary             fallback          backup2
  */
 export type TaskModelSpec = string | string[];

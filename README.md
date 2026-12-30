@@ -302,7 +302,7 @@ Set `deadlineMs` on any platform with its own function deadline. A three-link ch
 
 ### Task-based routing
 
-Model ids use a scheme prefix; bare ids are Anthropic: `"claude-opus-4-8"`, `"openai:gpt-4.1"`, `"google:gemini-2.5-pro"`, `"openrouter:meta-llama/llama-3.3-70b"`, `"venice:mistral-31-24b"`.
+Model ids use a scheme prefix; bare ids are Anthropic: `"claude-opus-4-8"`, `"openai:gpt-4.1"`, `"google:gemini-3.1-flash-lite"`, `"openrouter:meta-llama/llama-3.3-70b"`, `"venice:mistral-31-24b"`.
 
 ```ts
 const gw = new Gateway({
@@ -330,7 +330,7 @@ defaults: {
   editorial: [                                       // primary → fallback → backup2
     "claude-opus-4-8",
     "openai:gpt-4.1",
-    "google:gemini-2.5-pro",
+    "google:gemini-3.1-flash-lite",
   ],
 },
 ```
@@ -716,7 +716,7 @@ cost table uses that convention.
 **Check at startup, not in production:**
 
 ```ts
-gw.registry.assertPricingComplete(["gpt-4.1", "claude-sonnet-4-6", "google:gemini-2.5-pro"]);
+gw.registry.assertPricingComplete(["gpt-4.1", "claude-sonnet-4-6", "google:gemini-3.1-flash-lite"]);
 ```
 
 Throws listing everything unpriced. `missingPricing()` is the non-throwing form.
