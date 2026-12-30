@@ -10,42 +10,57 @@ is gated on a downstream integration proving the SPI holds, not on a date.
 
 ## Unreleased
 
-Nothing in the published package changes: `examples/` is not shipped.
+Three additions for a caller with its own request plumbing, each found while
+putting a chat runtime behind the gateway. **No breaking change, and nothing
+changes until you use them.**
 
 ### Added
+
+- **Calls a per-user limit must never refuse:
+  `GatewayConfig.userLimits.exemptSlugs`.** A call to a listed slug skips the
+  rate limiter (it is neither checked nor counted) and the per-user or
+  anonymous daily cap, on every method that takes a slug, `submitBatch`
+  included. It is for calls made about a user rather than for them: before
+  this, the cap that refused a user's chat also refused the crisis classifier
+  reading their message, and a caller that fails open on a refusal lost the
+  check without noticing. The app-wide circuit breaker, the per-org cap, run
+  limits, guardrails and ZDR still apply, and the call is ledgered under the
+  user as before. The exemption lives in config, not on the call or the prompt
+  row. `describePolicy()` reports the slugs (`userLimitExemptSlugs`, and a
+  finding), and the rendered report lists them under the spend limits.
+- **A public prompt read: `gateway.getPrompt(slug, { orgId })`.** Returns the
+  prompt a call to the slug would be given, by the same rules the governed
+  calls use: the stored row wins, the code default is the fallback (and is
+  seeded), and a row missing a required placeholder falls back to the default
+  body. Undefined when the slug has no row and no default. For `streamText`
+  and `generateText` callers, who assemble their own system prompt and so had
+  to read the `PromptStore` directly and re-implement the fallback. New
+  exported type `ResolvedPrompt`.
+- **A caller-supplied trace id: `traceId` on `runStructured`, `runText`,
+  `streamStructured`, `streamText`, `generateText` and `embed`.** Used in
+  place of the generated one on every usage row the call writes, and returned
+  as before. A non-empty string of at most 200 characters, not checked for
+  uniqueness. It does not group calls: that is still a run.
 
 - **`examples/scout-adapter.ts`: a chat runtime's model seam on the gateway.**
   The host adapter between Scout (the `pointer-ai` chat runtime, which declares
   its pipeline structurally and never imports one) and a `Gateway`. The chat
   turn runs on `streamText`, titles and summaries on `generateText`, the safety
-  classifiers on `runStructured`, and prompts are read from your `PromptStore`.
-  One chat turn is one governed run whose id is Scout's trace id, so a turn's
-  rows share a `runId` and one optional budget covers all of them. Every
-  refusal (`SpendCapError`, `RateLimitError`, `GuardrailError`,
-  `RunLimitError`, a run stopped inside the tool loop) is reported to Scout as
-  the reason it shows the user, and the stream never throws. It is useful
-  beyond Scout as a worked answer to "my app defines its own model interface;
-  how do I put the gateway behind it".
-- The example has tests (`examples/scout-adapter.test.ts`, 29), run by
-  `npm test` and typechecked by `npm run typecheck:examples`. `vitest` now
-  includes `examples/**/*.test.ts` and resolves `llm-governance-gateway` to
-  the source for them.
-
-### Found while wiring it
-
-Three things an adopter with a chat product will meet. None is fixed here.
-
-- **A per-user cap or rate limit also refuses that user's safety
-  classifiers.** A caller cannot exempt a call, and Scout's safety kernel
-  fails open on a refusal, so a user over their cap has no crisis classifier.
-  The example works around it with a second `Gateway` on the same usage store
-  with per-user limits off (`safetyGateway`), and a test pins the hazard.
-- **There is no public prompt read.** `loadPrompt` is private, so a caller
-  that assembles its own system prompt reads the `PromptStore` directly and
-  re-implements the fall back to a default.
-- **A caller cannot supply the trace id.** The example does not need one,
-  because `startRun({ id })` takes the caller's id and `runId` is the better
-  join, but a call made outside a run still cannot be given one.
+  classifiers on `runStructured`, and prompts are read with
+  `gateway.getPrompt`. One chat turn is one governed run whose id is Scout's
+  trace id, so a turn's rows share a `runId` and one optional budget covers
+  all of them. Every refusal (`SpendCapError`, `RateLimitError`,
+  `GuardrailError`, `RunLimitError`, a run stopped inside the tool loop) is
+  reported to Scout as the reason it shows the user, and the stream never
+  throws. It warns, once per slug, when a safety call is refused by a per-user
+  limit, since only the gateway's config can exempt it. It is useful beyond
+  Scout as a worked answer to "my app defines its own model interface; how do
+  I put the gateway behind it". `examples/` is not part of the published
+  package.
+- The example has tests (`examples/scout-adapter.test.ts`), run by `npm test`
+  and typechecked by `npm run typecheck:examples`. `vitest` now includes
+  `examples/**/*.test.ts` and resolves `llm-governance-gateway` to the source
+  for them.
 
 ## 0.22.0
 

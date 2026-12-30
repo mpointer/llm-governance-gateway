@@ -753,4 +753,18 @@ export interface GatewayConfig {
    * row an admin can edit. Independent of `slugPinWins`.
    */
   zdr?: { slugs?: string[] };
+  /**
+   * Calls that a per-identity limit must never refuse. A call to a slug in
+   * `exemptSlugs` skips the rate limiter (it is neither checked nor counted)
+   * and the per-user or anonymous daily cap, on every method that takes a
+   * slug. It is for calls made about a user rather than for them: a crisis
+   * or abuse classifier has to run for the user who has just hit their cap.
+   *
+   * What still applies: the app-wide circuit breaker, the per-org cap, run
+   * limits, guardrails and ZDR. The call is ledgered under the user as usual,
+   * so its cost still counts toward that user's total for their other calls.
+   * An exemption is a policy decision, so it lives here and not on the call
+   * or the prompt row. `describePolicy()` lists the slugs.
+   */
+  userLimits?: { exemptSlugs?: string[] };
 }

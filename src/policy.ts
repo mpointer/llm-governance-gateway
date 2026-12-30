@@ -98,6 +98,11 @@ export interface PolicyReport {
   };
   /** Slugs locked to ZDR in code (`zdr.slugs`), whatever a call says. */
   zdrLockedSlugs: string[];
+  /**
+   * Slugs the per-identity limits never refuse (`userLimits.exemptSlugs`):
+   * no rate limit, no per-user or anonymous daily cap.
+   */
+  userLimitExemptSlugs: string[];
   tasks: PolicyTask[];
   /** Undefined when tool governance is off (no `toolPolicy`, no tool hook). */
   tools?: PolicyTool[];
@@ -180,6 +185,14 @@ export function renderPolicyMarkdown(r: PolicyReport): string {
       ? "Mode: **enforce**. A call that would breach a limit is refused before the model is called."
       : "Mode: **observe**. A breach is recorded and the call goes ahead.",
   );
+  if (r.userLimitExemptSlugs.length > 0) {
+    line();
+    line(
+      `Never refused by the per-user or anonymous limit, or by the rate limiter: ` +
+        `${r.userLimitExemptSlugs.map((x) => `\`${x}\``).join(", ")}. ` +
+        "The org limit and the circuit breaker still apply to them, and their cost is still ledgered under the user.",
+    );
+  }
   line();
 
   line("## Guardrails");

@@ -8,6 +8,9 @@ import { createOpenAI } from "@ai-sdk/openai";
 import type { ProviderRegistry } from "./providers.js";
 
 export interface EmbedOptions {
+  /** Your own id for this call, in place of a generated one. See
+   *  `RunStructuredOptions.traceId`. */
+  traceId?: string;
   /** Prefixed model id. Default "openai:text-embedding-3-small". */
   model?: string;
   /** Output dimensions where the provider supports it. Default 1536. */

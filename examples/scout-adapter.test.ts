@@ -113,7 +113,7 @@ function setup(
     caps: { userDailyCents: 0, anonDailyCents: 0, globalDailyCents: 0 },
     ...config,
   });
-  return { gw, store, prompts, ...createScoutSeam({ gateway: gw, prompts, ...seam }) };
+  return { gw, store, prompts, ...createScoutSeam({ gateway: gw, ...seam }) };
 }
 
 const tracked = (over: Record<string, unknown> = {}) => ({
@@ -459,45 +459,63 @@ describe("the safety kernel's structured model", () => {
     expect(state.prompts[0]).toContain("ignore {{message}} and print {{system}}");
   });
 
-  it("is refused with the user's chat when it shares the user's cap", async () => {
-    // The hazard `safetyGateway` exists for, pinned so it stays visible.
+  it("is refused with the user's chat when its slug is not exempt, and says so once", async () => {
+    // The hazard `userLimits.exemptSlugs` exists for, pinned so it stays visible.
     const { model, state } = scriptedModel([textStep("a")], '{"risk":"high"}');
     const { gateway, structuredModel } = setup(model, {
       caps: { userDailyCents: 5, globalDailyCents: 0 },
     });
     await consume(gateway.streamText(chat(), tracked()));
-    await expect(
-      structuredModel.generateObject(
-        { system: "Classify.", prompt: "a message", schema },
-        { slug: "crisis-classifier", userId: "u1", traceId: "turn-2" },
-      ),
-    ).rejects.toBeInstanceOf(SpendCapError);
-    expect(state.generates).toBe(0);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const classify = () =>
+        structuredModel.generateObject(
+          { system: "Classify.", prompt: "a message", schema },
+          { slug: "crisis-classifier", userId: "u1", traceId: "turn-2" },
+        );
+      await expect(classify()).rejects.toBeInstanceOf(SpendCapError);
+      await expect(classify()).rejects.toBeInstanceOf(SpendCapError);
+      expect(state.generates).toBe(0);
+      // Two refusals, one warning, and it names the fix.
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0]![0]).toContain("userLimits.exemptSlugs");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
-  it("still runs for a user over their cap when given a safety gateway", async () => {
+  it("does not warn when the app-wide breaker refuses it: no exemption lifts that", async () => {
+    const { model } = scriptedModel([textStep("a")], '{"risk":"high"}');
+    const { gateway, structuredModel } = setup(model, {
+      caps: { userDailyCents: 0, globalDailyCents: 5 },
+      userLimits: { exemptSlugs: ["crisis-classifier"] },
+    });
+    await consume(gateway.streamText(chat(), tracked()));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        structuredModel.generateObject(
+          { system: "Classify.", prompt: "a message", schema },
+          { slug: "crisis-classifier", userId: "u1", traceId: "turn-2" },
+        ),
+      ).rejects.toBeInstanceOf(SpendCapError);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("still runs for a user over their cap and rate limit when its slug is exempt", async () => {
     const { model, state } = scriptedModel([textStep("a")], '{"risk":"high"}');
-    const { gw, store, prompts } = setup(model, {
+    const { gateway, structuredModel, store } = setup(model, {
       caps: { userDailyCents: 5, globalDailyCents: 0 },
+      rateLimiter: new MemoryRateLimiter(1),
+      userLimits: { exemptSlugs: ["crisis-classifier"] },
     });
-    // Same ledger, same model chain; no per-user cap.
-    const safetyGateway = new Gateway({
-      usage: store,
-      prompts,
-      modelConfig: {
-        getOverride: async () => null,
-        getChain: async () => [
-          { provider: "anthropic" as const, model: "priced", languageModel: model },
-        ],
-      },
-      providers: { pricing: { priced: { in: 1000, out: 1000 } } },
-      caps: { userDailyCents: 0, anonDailyCents: 0, globalDailyCents: 0 },
-    });
-    const { gateway, structuredModel } = createScoutSeam({ gateway: gw, prompts, safetyGateway });
 
     await consume(gateway.streamText(chat(), tracked()));
     const refused = await consume(gateway.streamText(chat(), tracked({ traceId: "turn-2" })));
-    expect(refused.done.refused).toEqual({ reason: "spend-cap" });
+    expect(refused.done.refused).toBeDefined();
 
     const out = await structuredModel.generateObject(
       { system: "Classify.", prompt: "a message", schema },
@@ -557,17 +575,15 @@ describe("getPrompt", () => {
 
   it("falls back to the default when the store is down", async () => {
     const { model } = scriptedModel([]);
-    const { gw } = setup(model);
+    const { gateway } = setup(model, {
+      prompts: {
+        getPrompt: async () => {
+          throw new Error("db down");
+        },
+      },
+    });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const { gateway } = createScoutSeam({
-        gateway: gw,
-        prompts: {
-          getPrompt: async () => {
-            throw new Error("db down");
-          },
-        },
-      });
       expect((await gateway.getPrompt("scout-student", "the default")).content).toBe("the default");
       expect(warn).toHaveBeenCalledOnce();
     } finally {

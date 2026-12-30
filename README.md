@@ -35,6 +35,7 @@ Spend controls in this space are usually observed (dashboards that tell you *aft
   - [Testing without API keys](#testing-without-api-keys)
   - [Production storage](#production-storage)
   - [Trialling caps before enforcing them](#trialling-caps-before-enforcing-them)
+  - [Calls a per-user limit must never refuse](#calls-a-per-user-limit-must-never-refuse)
   - [Multi-tenancy (optional)](#multi-tenancy-optional)
   - [Failover chains and tiers](#failover-chains-and-tiers)
   - [Timeouts and deadlines](#timeouts-and-deadlines)
@@ -178,6 +179,26 @@ Two details that matter when you read the data back:
 - **Observe evaluates every cap** rather than stopping at the first breach, so one call can record a global, an org *and* a per-user breach. Enforce still short-circuits at the first.
 
 Two things observe deliberately does not relax: the judge's budget-aware self-skip (an observe mode that silently costs *more* than enforce would be a bad surprise — raise `globalDailyCents` during a trial if you want full judge coverage), and `batch({ maxCostCents })`, which is a ceiling you passed for one specific call rather than a threshold on trial.
+
+### Calls a per-user limit must never refuse
+
+Some calls are made about a user, not for them. A crisis or abuse classifier that reads a user's message has to run for the user who has just hit their daily cap, which is the case a per-user cap refuses. Name those slugs in config:
+
+```ts
+new Gateway({
+  ...,
+  caps: { userDailyCents: 200 },
+  userLimits: { exemptSlugs: ["crisis-classifier", "abuse-check"] },
+});
+```
+
+A call to an exempt slug skips the rate limiter (it is not counted either) and the per-user or anonymous daily cap, on every method that takes a slug. It is ledgered under the user as usual, so its cost still counts toward that user's total for their other calls.
+
+What an exemption does not lift: the app-wide circuit breaker, the per-org cap, a run's budget and step ceiling, guardrails and ZDR. The breaker is the bound on total spend, so a safety call can still be refused when the whole app is over it. If a call must survive that too, run it on a `Gateway` of its own.
+
+The exemption is by slug and lives in code, like a ZDR lock: it is a policy decision, so there is no per-call flag for it and an admin cannot grant it by editing a prompt row. The slug is still the caller's word, as `userId` is, so this trusts the code that names its calls; the circuit breaker is what bounds a caller that names them wrongly. [`describePolicy()`](#policy-report) lists the exempt slugs, as a finding.
+
+**Why this matters more than it looks.** A caller that treats a classifier as best-effort will catch the refusal and carry on. That is the right call for an outage and the wrong one here: the check silently stops for exactly the users who are sending the most messages.
 
 ### Multi-tenancy (optional)
 
@@ -587,6 +608,14 @@ for await (const delta of res.textStream) send(delta);
 const out = await res.result; // after the ledger row: text, toolCalls, toolResults, usage, degraded
 ```
 
+`streamText` and `generateText` take a system prompt you assembled, so no call loads the slug's prompt for you. Read it with `gateway.getPrompt`, which applies the same rules the other calls do (the stored row wins, the code default is the fallback, and a row missing a required placeholder falls back to the default body):
+
+```ts
+const prompt = await gateway.getPrompt("scout-system", { orgId });
+// { body, temperature?, modelHint?, ... } or undefined when the slug has no row and no default
+const system = (prompt?.body ?? FALLBACK).replace("{context}", context);
+```
+
 A complete host adapter for a chat runtime, including how refusals reach the user and how one turn becomes one governed run: [examples/scout-adapter.ts](./examples/scout-adapter.ts).
 
 **The failure contract is different from `streamStructured`'s.** Restarting text would repeat words the user already read, so:
@@ -769,7 +798,9 @@ It lands on every usage row the call writes and is handed to your `UsageStore` a
 
 **The gateway never reads it** — not in the cache key, not in routing, not in caps. Two calls differing only in `metadata` still share a cache entry, so an attribution field can't silently become a cache-busting bug.
 
-It reaches the rows that are easy to forget, which are usually the ones that matter: cache hits (whose share grows exactly as your hit rate improves), the judge's own row, and the zero-token row written when an attempt times out.
+If you already have a request id, pass it as `traceId` instead and the call uses it in place of a generated one: it is written to every usage row the call produces and returned on the result. It must be a non-empty string of at most 200 characters and is not checked for uniqueness. To group several calls under one id, use a [run](#governed-runs-agent-loops) (`startRun({ id })`), which also gives them a shared budget.
+
+`metadata` reaches the rows that are easy to forget, which are usually the ones that matter: cache hits (whose share grows exactly as your hit rate improves), the judge's own row, and the zero-token row written when an attempt times out.
 
 One caveat: `metadata` is **not** covered by the `encrypt` hook, which applies to `inputText`/`outputText` only. Keep PII out of it, or encrypt it yourself before passing.
 
