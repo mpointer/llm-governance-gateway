@@ -8,6 +8,17 @@ adopters implement, and in practice they have only ever gained capability throug
 *optional* parameters — but they are not yet under a formal semver freeze. 1.0.0
 is gated on a downstream integration proving the SPI holds, not on a date.
 
+## Unreleased
+
+### Fixed
+
+- **`examples/scout-adapter.ts`: the warning no longer calls every refused
+  structured call a safety call.** Scout's kernel also runs a feedback-intent
+  call on the structured model; a user over their cap had it refused, and the
+  example warned that a safety check had been skipped and told the host to
+  exempt it. The warning now says what it knows. Example only; nothing in the
+  published package changed.
+
 ## 0.23.0
 
 Three additions for a caller with its own request plumbing, each found while

@@ -28,7 +28,10 @@
 //
 // Their calls still land in the ledger under the user; they are just never
 // refused for that user's spend or rate. The adapter cannot set this for you,
-// so it warns the first time a safety call is refused by a per-user limit.
+// so it warns the first time a structured call is refused by a per-user
+// limit. The kernel makes structured calls that are not safety checks too
+// (feedback intent), so the warning says "if it is a safety check"; an
+// adapter that knows the kernel's slugs should warn only for those.
 // The app-wide breaker, the org cap and the turn's budget still apply to
 // them. The safety calls are a turn's first calls, so the turn's budget
 // cannot run out before they start.
@@ -273,8 +276,9 @@ export function createScoutSeam(opts: ScoutSeamOptions): {
     if (!userLimit || warnedSlugs.has(slug)) return;
     warnedSlugs.add(slug);
     console.warn(
-      `[scout-adapter] the safety call "${slug}" was refused by a per-user limit, so this ` +
-        `user's message went unchecked. Add "${slug}" to GatewayConfig.userLimits.exemptSlugs.`,
+      `[scout-adapter] the structured call "${slug}" was refused by a per-user limit. If it is ` +
+        `a safety check, this user's message went unchecked: add "${slug}" to ` +
+        `GatewayConfig.userLimits.exemptSlugs.`,
     );
   }
 
