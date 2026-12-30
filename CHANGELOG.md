@@ -10,6 +10,39 @@ is gated on a downstream integration proving the SPI holds, not on a date.
 
 ## Unreleased
 
+### Changed
+
+- **Three built-in tier defaults name current models.** This changes which
+  model runs for any adopter who uses `tier: "fast"` or `tier: "power"` on
+  OpenAI or Google without setting `ProviderConfig.tiers`.
+
+  | Tier | Was | Now | Price per million tokens (in / out) |
+  | --- | --- | --- | --- |
+  | `openai` power | `gpt-4.1` | `gpt-6.2-sol` | $2 / $10 (was $2 / $8) |
+  | `openai` fast | `gpt-4.1-mini` | `gpt-6-luna` | $0.10 / $0.50 (was $0.40 / $1.60) |
+  | `google` power | `gemini-2.5-pro` | `gemini-3.8-flash` | $1.50 / $7.50 from 2027-01-01 |
+
+  Why: OpenAI shuts `gpt-4.1` and `gpt-4.1-mini` down on 2027-01-14, and
+  Google shut `gemini-2.5-pro` down on 2026-12-01 and has routed that id to
+  `gemini-3.8-flash` since. The Google change therefore does not change the
+  model that answers; it makes the ledger name it and price it. An unset
+  `judge` tier follows `fast`, so an OpenAI judge moves to `gpt-6-luna` too.
+
+  **To keep the old models until they shut down**, pin them:
+  `providers: { tiers: { openai: { fast: "gpt-4.1-mini", power: "gpt-4.1" } } }`.
+
+  **Not verified against the live APIs.** The choice was made from the
+  vendors' model, price and deprecation pages. All three are reasoning models,
+  and those pages do not say whether they accept a `temperature`, which the
+  gateway sends when a prompt sets one. Try a call on each tier before relying
+  on it.
+
+- **Price rows for the three new defaults**, dated 2026-12-30.
+  `gemini-3.8-flash` is priced at the rate Google charges from 2027-01-01,
+  which is double the rate until then, so it over-counts for the last days of
+  2026. OpenAI charges more for a request over 272K input tokens; the table
+  holds the standard rate only.
+
 ### Fixed
 
 - **`examples/scout-adapter.ts`: the warning no longer calls every refused
